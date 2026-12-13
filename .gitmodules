@@ -1,0 +1,3 @@
+[submodule "whatsapp-rust"]
+	path = whatsapp-rust
+	url = git@github.com:oxidezap/whatsapp-rust.git

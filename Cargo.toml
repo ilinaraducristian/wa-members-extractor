@@ -1,0 +1,26 @@
+[package]
+name = "member-extractor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Standalone workspace: this tool lives beside the two upstream checkouts and
+# depends on the local `whatsapp-rust` tree by path.
+[workspace]
+exclude = ["whatsapp-rust"]
+
+[dependencies]
+# Default features give the native setup: SQLite storage, Tokio runtime and
+# transport, ureq HTTP client and rustls' ring provider.
+whatsapp-rust = { path = "whatsapp-rust" }
+tokio = { version = "1", features = ["full"] }
+qrcode = { version = "0.14.1", default-features = false }
+anyhow = "1"
+env_logger = "0.11"
+log = "0.4"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
