@@ -178,6 +178,7 @@ async fn run() -> Result<()> {
 
     let (connected_tx, connected_rx) = watch::channel(false);
     let contacts = Arc::new(Mutex::new(ContactBook::default()));
+    let push_names = Arc::new(Mutex::new(ContactBook::default()));
 
     let bot = Bot::builder()
         .with_backend(store)
@@ -195,6 +196,7 @@ async fn run() -> Result<()> {
             {
                 let connected_tx = connected_tx.clone();
                 let contacts = Arc::clone(&contacts);
+                let push_names = Arc::clone(&push_names);
                 move |event, _client| {
                     match &*event {
                         Event::Connected(_) => {
@@ -225,6 +227,33 @@ async fn run() -> Result<()> {
                                 .unwrap_or_else(|p| p.into_inner())
                                 .remove(&update.jid);
                         }
+                        Event::HistorySync(sync) => {
+                            if let Some(history) = sync.get() {
+                                let mut book = push_names.lock().unwrap_or_else(|p| p.into_inner());
+                                for entry in &history.pushnames {
+                                    if let (Some(id), Some(name)) =
+                                        (entry.id.as_deref(), entry.pushname.as_deref())
+                                        && !name.trim().is_empty()
+                                        && let Ok(jid) = id.parse::<Jid>()
+                                    {
+                                        book.apply(&jid, None, None, Some(name.to_owned()));
+                                    }
+                                }
+                            }
+                        }
+                        Event::Messages(_) => {
+                            let mut book = push_names.lock().unwrap_or_else(|p| p.into_inner());
+                            for msg in event.messages() {
+                                if !msg.info.push_name.trim().is_empty() {
+                                    book.apply(
+                                        &msg.info.source.sender,
+                                        None,
+                                        None,
+                                        Some(msg.info.push_name.to_string()),
+                                    );
+                                }
+                            }
+                        }
                         _ => {}
                     }
                     async {}
@@ -247,10 +276,10 @@ async fn run() -> Result<()> {
     if let Err(err) = client.wait_for_startup_sync(STARTUP_SYNC_TIMEOUT).await {
         eprintln!("note: startup sync did not settle: {err}");
     }
-    wait_for_contacts_to_settle(&contacts, connected_at).await;
+    wait_for_contacts_to_settle(&contacts, &push_names, connected_at).await;
 
     eprintln!("Reading groups and members...");
-    let (rows, group_count) = extract(&client, &contacts, Throttle::from_env()).await?;
+    let (rows, group_count) = extract(&client, &contacts, &push_names, Throttle::from_env()).await?;
     write_csv(&output, &rows).context("writing the CSV file")?;
 
     eprintln!(
@@ -303,13 +332,17 @@ async fn wait_for_connection(mut connected: watch::Receiver<bool>) -> Result<()>
     Ok(())
 }
 
-/// Wait until app-state contact patches stop arriving (or until the cap).
+/// Wait until app-state contact patches and push-name updates stop arriving (or until the cap).
 async fn wait_for_contacts_to_settle(
     contacts: &Arc<Mutex<ContactBook>>,
+    push_names: &Arc<Mutex<ContactBook>>,
     connected_at: tokio::time::Instant,
 ) {
     let started = tokio::time::Instant::now();
-    let mut seen = contacts.lock().unwrap_or_else(|p| p.into_inner()).updates;
+    let mut seen = (
+        contacts.lock().unwrap_or_else(|p| p.into_inner()).updates,
+        push_names.lock().unwrap_or_else(|p| p.into_inner()).updates,
+    );
     let mut last_change = tokio::time::Instant::now();
     loop {
         let quiet = last_change.elapsed() >= SETTLE_QUIET;
@@ -318,7 +351,10 @@ async fn wait_for_contacts_to_settle(
             break;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
-        let current = contacts.lock().unwrap_or_else(|p| p.into_inner()).updates;
+        let current = (
+            contacts.lock().unwrap_or_else(|p| p.into_inner()).updates,
+            push_names.lock().unwrap_or_else(|p| p.into_inner()).updates,
+        );
         if current != seen {
             seen = current;
             last_change = tokio::time::Instant::now();
@@ -406,6 +442,7 @@ struct Row {
 async fn extract(
     client: &Client,
     contacts: &Arc<Mutex<ContactBook>>,
+    push_names: &Arc<Mutex<ContactBook>>,
     throttle: Throttle,
 ) -> Result<(Vec<Row>, usize)> {
     let mut groups = client
@@ -424,6 +461,12 @@ async fn extract(
     // Own the names before the first await: a std MutexGuard must never be
     // held across one (event callbacks lock the same book on executor tasks).
     let book = contacts.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let push_names_book = push_names.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    eprintln!(
+        "Collected {} contact entries and {} push-name entries",
+        book.entries.len(),
+        push_names_book.entries.len()
+    );
     let mut rows = Vec::new();
     let mut group_count = 0;
     for (index, group) in groups.into_iter().enumerate() {
@@ -459,15 +502,8 @@ async fn extract(
         group_count += 1;
         for participant in &meta.participants {
             let phone = phone_number(client, participant).await;
-            let self_name = participant
-                .details
-                .as_ref()
-                .and_then(|details| details.display_name.as_deref())
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_default()
-                .to_owned();
-
             let keys = contact_keys(client, participant, phone.as_deref()).await;
+            let self_name = resolve_self_name(&push_names_book, &keys, participant);
             let saved_name = book.name(&keys).unwrap_or_default();
 
             rows.push(Row {
@@ -487,6 +523,24 @@ async fn extract(
             .then_with(|| a.phone.cmp(&b.phone))
     });
     Ok((rows, group_count))
+}
+
+fn resolve_self_name(
+    push_names: &ContactBook,
+    keys: &[String],
+    participant: &GroupParticipant,
+) -> String {
+    push_names
+        .name(keys)
+        .or_else(|| {
+            participant
+                .details
+                .as_ref()
+                .and_then(|details| details.display_name.as_deref())
+                .filter(|name| !name.trim().is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_default()
 }
 
 /// Bare E.164 digits (no `+`) for a participant, resolving LIDs via the
@@ -637,6 +691,33 @@ mod tests {
         assert_eq!(
             book.name(&["pn:12025550111".into(), "lid:100000001".into()]),
             Some("New".into())
+        );
+    }
+
+    #[test]
+    fn self_name_resolves_from_push_names_and_falls_back_to_display_name() {
+        let mut push_names = ContactBook::default();
+        push_names.apply(&Jid::pn("12025550111"), None, None, Some("Alice".into()));
+
+        let participant = GroupParticipant::new(Jid::pn("12025550111"));
+        assert_eq!(
+            resolve_self_name(&push_names, &["pn:12025550111".into()], &participant),
+            "Alice"
+        );
+
+        let mut with_details = GroupParticipant::new(Jid::pn("12025550222"));
+        let mut details = whatsapp_rust::wacore::iq::groups::GroupParticipantDetails::default();
+        details.display_name = Some("Bob".into());
+        with_details.details = Some(Box::new(details));
+        assert_eq!(
+            resolve_self_name(&push_names, &["pn:12025550222".into()], &with_details),
+            "Bob"
+        );
+
+        let empty = GroupParticipant::new(Jid::pn("12025550333"));
+        assert_eq!(
+            resolve_self_name(&push_names, &["pn:12025550333".into()], &empty),
+            ""
         );
     }
 }
