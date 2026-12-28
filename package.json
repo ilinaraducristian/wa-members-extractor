@@ -1,0 +1,12 @@
+{
+  "name": "wa-members-extractor",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "bun run build.ts"
+  },
+  "dependencies": {
+    "@forgesworn/qr": "0.3.22",
+    "@oxidezap/whatsapp-rust-bridge": "0.28.3"
+  }
+}

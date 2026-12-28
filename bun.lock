@@ -1,0 +1,20 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "wa-groups-csv",
+      "dependencies": {
+        "@forgesworn/qr": "0.3.22",
+        "@oxidezap/whatsapp-rust-bridge": "0.28.3",
+      },
+    },
+  },
+  "packages": {
+    "@bufbuild/protobuf": ["@bufbuild/protobuf@2.17.0", "", {}, "sha512-hcPkSz6D7MiTU/5VBBhK+kxaYDoOdQ6yJRFJ3kS8Nydp+VZXfg1vrpABKPNod8bXMufsVCmiUJVIKFzCzta4uw=="],
+
+    "@forgesworn/qr": ["@forgesworn/qr@0.3.22", "", {}, "sha512-5HhGCMiqeNzJcSbZpEBrYG0vchjHvemFn1nbcJvN5HOg2r+PGts8tUgQKNNpMQKIF9itGQqVqJYomhYwX0vWTg=="],
+
+    "@oxidezap/whatsapp-rust-bridge": ["@oxidezap/whatsapp-rust-bridge@0.28.3", "", { "dependencies": { "@bufbuild/protobuf": "^2.16.0" } }, "sha512-T6JmMilevw5LQFGCh8usZBfJNYsknAXlC8S+0QmhSdYjGkF6Y1EWBC5Q8jiu5d5XM1SvmqJpzBl2tyRRb/AuyQ=="],
+  }
+}

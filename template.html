@@ -1,0 +1,989 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhatsApp Groups → CSV</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f5f6f8;
+    --card-bg: #fff;
+    --card-border: #dcdfe3;
+    --text: #1c1e21;
+    --muted: #57606a;
+    --accent: #008069;
+    --accent-hover: #006d58;
+    --secondary: #57606a;
+    --secondary-hover: #3f464e;
+    --error-bg: #fff2f2;
+    --error-border: #e6b0b0;
+    --pre-bg: #f0f2f4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #14171a;
+      --card-bg: #20252a;
+      --card-border: #323940;
+      --text: #e6e8ea;
+      --muted: #9aa4ad;
+      --accent-hover: #00a087;
+      --error-bg: #3a1f1f;
+      --error-border: #7a3434;
+      --pre-bg: #14171a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 16px;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  main { max-width: 680px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--text); }
+  .note { margin: 0 0 18px; color: var(--muted); font-size: 0.9rem; }
+  .card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+    color: var(--text);
+  }
+  .status { font-weight: 600; font-size: 1.05rem; color: var(--text); }
+  .detail { margin-top: 4px; color: var(--muted); font-size: 0.9rem; }
+  #pair-btn { margin-top: 12px; }
+  .qr-panel { margin-top: 16px; text-align: center; }
+  #qr-img { display: block; margin: 0 auto 8px; width: 240px; height: 240px; background: #fff; border: 1px solid var(--card-border); border-radius: 8px; }
+  #progress-panel { margin-top: 14px; }
+  .progress { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--text); }
+  .error { background: var(--error-bg); border-color: var(--error-border); color: var(--text); }
+  #error-text { margin-bottom: 10px; color: var(--text); }
+  #error-text:empty { display: none; }
+  .button, button {
+    display: inline-block;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: none;
+    background: var(--accent);
+    color: #fff;
+    border: 0;
+    border-radius: 8px;
+    padding: 9px 16px;
+    cursor: pointer;
+  }
+  button:hover, .button:hover { background: var(--accent-hover); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .download p { margin: 0 0 12px; color: var(--muted); }
+  details { margin-top: 16px; font-size: 0.9rem; color: var(--text); }
+  summary { cursor: pointer; color: var(--muted); }
+  pre {
+    max-height: 220px;
+    overflow: auto;
+    padding: 10px;
+    margin: 10px 0 0;
+    border-radius: 6px;
+    background: var(--pre-bg);
+    color: var(--text);
+    font-size: 0.78rem;
+    white-space: pre;
+  }
+  #copy-btn { padding: 5px 10px; font-size: 0.85rem; margin-top: 8px; }
+  #logout-btn { margin-top: 4px; background: var(--secondary); color: #fff; }
+  #logout-btn:hover { background: var(--secondary-hover); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>WhatsApp Groups → CSV</h1>
+  <p class="note">Runs entirely in your browser. No message content or chat history is read; only group lists, member lists and contact/push-name metadata are used. The CSV contains sensitive phone numbers.</p>
+
+  <section class="card">
+    <div id="status" class="status">Ready to pair</div>
+    <div id="detail" class="detail">Click Request pairing to get the QR code.</div>
+    <button id="pair-btn" type="button">Request pairing</button>
+    <div id="qr-panel" hidden>
+      <img id="qr-img" alt="WhatsApp pairing QR code" width="240" height="240">
+      <div id="qr-countdown" class="detail"></div>
+    </div>
+    <div id="progress-panel" hidden>
+      <div id="progress" class="progress"></div>
+      <div id="rowcount" class="detail"></div>
+    </div>
+  </section>
+
+  <section id="error-banner" class="card error" hidden>
+    <div id="error-text"></div>
+    <button id="retry-btn" type="button" hidden>Retry getting groups &amp; members</button>
+  </section>
+
+  <section id="download-panel" class="card download" hidden>
+    <p>If the file did not download automatically, click here.</p>
+    <a id="download-link" class="button" download href="#">Download CSV</a>
+    <details>
+      <summary>CSV preview / copy</summary>
+      <button id="copy-btn" type="button">Copy CSV</button>
+      <span id="copy-status" class="detail"></span>
+      <pre id="csv-preview"></pre>
+    </details>
+  </section>
+
+  <button id="logout-btn" type="button" disabled>Log out</button>
+</main>
+<script type="module">
+/*__BRIDGE_JS__*/
+
+(() => {
+const WASM_B64 = "__WASM_B64__";
+
+const QUERY_GAP_MS = 1000;
+const RATE_LIMIT_WAIT_MS = 5000;
+const MAX_CONSECUTIVE_429 = 3;
+const CONNECTED_CAP_MS = 180000;
+const SYNC_BARRIER_CAP_MS = 120000;
+const SYNC_QUIET_MS = 4000;
+const MIN_SYNC_SETTLE_MS = 10000;
+const OFFLINE_PREVIEW_GRACE_MS = 5000;
+
+const CSV_HEADER = ['group', 'phone_number', 'self_given_name', 'name'];
+
+// Names learned from contact/push-name sync metadata, keyed by phone digits or 'lid:<user>'.
+const selfGivenNames = new Map(); // name the contact gave themselves (push name)
+const savedNames = new Map();     // name given by this account's user (saved contact)
+const lidToPhone = new Map();     // 'lid:<user>' -> phone digits
+
+const el = (id) => document.getElementById(id);
+const statusEl = el('status');
+const detailEl = el('detail');
+const pairBtn = el('pair-btn');
+const qrPanel = el('qr-panel');
+const qrImg = el('qr-img');
+const qrCountdown = el('qr-countdown');
+const progressPanel = el('progress-panel');
+const progressEl = el('progress');
+const rowcountEl = el('rowcount');
+const errorBanner = el('error-banner');
+const errorText = el('error-text');
+const retryBtn = el('retry-btn');
+const downloadPanel = el('download-panel');
+const downloadLink = el('download-link');
+const csvPreview = el('csv-preview');
+const copyBtn = el('copy-btn');
+const copyStatus = el('copy-status');
+const logoutBtn = el('logout-btn');
+
+let client = null;
+let collecting = false;
+let fatal = false;
+let manualLogout = false;
+let loggingOut = false;
+let qrTimer = null;
+let currentCsv = '';
+let logoutSawDisconnected = false;
+const logoutWaiters = new Set();
+
+function log(message) {
+  console.log('[wa-groups-csv]', message);
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function notifyLogoutWaiters(type) {
+  if (type === 'disconnected') logoutSawDisconnected = true;
+  for (const fn of Array.from(logoutWaiters)) fn(type);
+}
+function waitForLogoutSignal(timeoutMs) {
+  if (logoutSawDisconnected) return Promise.resolve('disconnected');
+  return new Promise((resolve) => {
+    let timer;
+    const onSignal = (type) => {
+      if (type !== 'logged_out' && type !== 'disconnected') return;
+      clearTimeout(timer);
+      logoutWaiters.delete(onSignal);
+      resolve(type);
+    };
+    timer = setTimeout(() => {
+      logoutWaiters.delete(onSignal);
+      resolve('timeout');
+    }, timeoutMs);
+    logoutWaiters.add(onSignal);
+  });
+}
+function setStatus(text, detail = '') {
+  statusEl.textContent = text;
+  detailEl.textContent = detail;
+}
+function showError(text, showRetry) {
+  errorText.textContent = text;
+  errorBanner.hidden = false;
+  retryBtn.hidden = !showRetry;
+}
+function hideError() {
+  errorBanner.hidden = true;
+  retryBtn.hidden = true;
+  errorText.textContent = '';
+}
+function describeError(err) {
+  if (!err) return 'unknown error';
+  if (err.kind === 'server') {
+    return `server ${err.serverCode}${err.serverText ? ' ' + err.serverText : ''}`;
+  }
+  if (err.kind) {
+    const extra = err.reason || err.message || err.field || '';
+    return extra ? `${err.kind}: ${extra}` : err.kind;
+  }
+  return String(err);
+}
+function is429(err) {
+  return !!err && err.kind === 'server' &&
+    (err.serverCode === 429 || err.serverText === 'rate-overlimit');
+}
+
+// --- Contact identity & name helpers ---
+
+function pick(obj, ...names) {
+  if (!obj || typeof obj !== 'object') return undefined;
+  for (const name of names) {
+    const value = obj[name];
+    if (value !== undefined && value !== null) return value;
+  }
+  return undefined;
+}
+function jidString(value) {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object') {
+    const user = value.user || '';
+    const server = value.server || '';
+    return user && server ? `${user}@${server}` : user;
+  }
+  return String(value);
+}
+function splitJid(value) {
+  const s = jidString(value);
+  const at = s.indexOf('@');
+  const rawUser = at >= 0 ? s.slice(0, at) : s;
+  const server = at >= 0 ? s.slice(at + 1).toLowerCase() : '';
+  return { user: rawUser.split(':')[0].replace(/^\+/, ''), server };
+}
+function phoneDigits(value) {
+  const { user, server } = splitJid(value);
+  if (server === 'lid') return '';
+  return /^\d{6,15}$/.test(user) ? user : '';
+}
+function contactKey(value) {
+  const { user, server } = splitJid(value);
+  if (!user) return '';
+  if (server === 'lid') return 'lid:' + user;
+  if (/^\d{6,15}$/.test(user)) return user;
+  return 'raw:' + jidString(value);
+}
+function keysFor(...values) {
+  const keys = [];
+  for (const value of values) {
+    const key = contactKey(value);
+    if (!key) continue;
+    const resolved = key.startsWith('lid:') ? (lidToPhone.get(key) || key) : key;
+    for (const candidate of [resolved, key]) {
+      if (candidate && !keys.includes(candidate)) keys.push(candidate);
+    }
+  }
+  return keys;
+}
+function learnLidPn(lid, pn) {
+  const lidKey = contactKey(lid);
+  const digits = phoneDigits(pn);
+  if (!lidKey || !lidKey.startsWith('lid:') || !digits || lidToPhone.get(lidKey) === digits) return;
+  lidToPhone.set(lidKey, digits);
+  for (const map of [selfGivenNames, savedNames]) {
+    const lidName = map.get(lidKey);
+    if (lidName && !map.has(digits)) map.set(digits, lidName);
+  }
+}
+function rememberIdentity(...values) {
+  let lid = '', pn = '';
+  for (const value of values) {
+    const key = contactKey(value);
+    if (key && key.startsWith('lid:')) lid = key;
+    const digits = phoneDigits(value);
+    if (digits) pn = digits;
+  }
+  if (lid && pn) learnLidPn(lid, pn);
+}
+function storeName(map, values, name) {
+  if (!name) return;
+  const text = String(name).trim();
+  if (!text) return;
+  for (const key of keysFor(...values)) map.set(key, text);
+}
+function lookupName(map, keys) {
+  for (const key of keys) {
+    const value = map.get(key);
+    if (value) return value;
+  }
+  return '';
+}
+
+async function inflateWasm(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  if (typeof DecompressionStream === 'function') {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  // Fallback when DecompressionStream is unavailable: plain atob bytes.
+  return bytes;
+}
+
+function createTransport() {
+  let activeWs = null;
+  let disconnectTarget = null;
+  const wsUrl = new URLSearchParams(location.search).get('ws') || 'wss://web.whatsapp.com/ws/chat';
+
+  function detach(ws) {
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onclose = null;
+    ws.onerror = null;
+  }
+
+  return {
+    connect(handle) {
+      // The core may call connect() before the previous disconnect() completes.
+      // Remember the old socket as the disconnect() target; never close the new one.
+      disconnectTarget = activeWs;
+      if (activeWs) detach(activeWs);
+
+      const ws = new WebSocket(wsUrl);
+      ws.binaryType = 'arraybuffer';
+      activeWs = ws;
+
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        ws.addEventListener('open', () => {
+          if (activeWs !== ws) {
+            if (!settled) { settled = true; resolve(); }
+            return;
+          }
+          settled = true;
+          handle.onConnected();
+          resolve();
+        });
+        ws.addEventListener('message', (ev) => {
+          if (activeWs !== ws) return;
+          const data = ev.data instanceof ArrayBuffer
+            ? new Uint8Array(ev.data)
+            : ArrayBuffer.isView(ev.data)
+              ? new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength)
+              : null;
+          if (data) handle.onData(data);
+        });
+        ws.addEventListener('close', () => {
+          if (activeWs !== ws) return;
+          handle.onDisconnected();
+          if (!settled) { settled = true; reject(new Error('WebSocket closed before open')); }
+        });
+        ws.addEventListener('error', () => {
+          if (activeWs !== ws) return;
+          if (!settled) { settled = true; reject(new Error('WebSocket error')); }
+        });
+      });
+    },
+    send(data) {
+      if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+        activeWs.send(data);
+      }
+    },
+    disconnect() {
+      const toClose = disconnectTarget ?? activeWs;
+      disconnectTarget = null;
+      if (toClose === activeWs) activeWs = null;
+      if (toClose) {
+        detach(toClose);
+        try { toClose.close(); } catch {}
+      }
+    },
+  };
+}
+
+const httpClient = {
+  async execute(url, method, headers, body) {
+    const res = await fetch(url, {
+      method,
+      headers,
+      body: body ?? undefined,
+      redirect: 'error',
+    });
+    return { statusCode: res.status, body: new Uint8Array(await res.arrayBuffer()) };
+  },
+};
+
+// --- Background sync quiescence barrier ---
+
+const syncState = {
+  connected: false,
+  connectedAt: 0,
+  lastActivityAt: 0,
+  offlinePreviewSeen: false,
+  offlinePending: false,
+};
+const syncWaiters = new Set();
+
+function wakeSyncWaiters() {
+  for (const fn of Array.from(syncWaiters)) {
+    syncWaiters.delete(fn);
+    fn();
+  }
+}
+function waitForSyncSignal(timeoutMs) {
+  return new Promise((resolve) => {
+    let timer;
+    const onWake = () => { clearTimeout(timer); syncWaiters.delete(onWake); resolve(); };
+    timer = setTimeout(onWake, Math.max(1, timeoutMs));
+    syncWaiters.add(onWake);
+  });
+}
+
+let syncBarrierPromise = null;
+function waitForBackgroundSync() {
+  if (!syncBarrierPromise) syncBarrierPromise = runSyncBarrier(false);
+  return syncBarrierPromise;
+}
+function waitForShortSyncQuiet() {
+  return runSyncBarrier(true);
+}
+
+async function runSyncBarrier(short) {
+  setStatus('Waiting for account sync…');
+  const start = Date.now();
+  const connectedCap = short ? 20000 : CONNECTED_CAP_MS;
+  const capEnd = start + (short ? 15000 : SYNC_BARRIER_CAP_MS);
+
+  while (!syncState.connected) {
+    const now = Date.now();
+    if (now >= capEnd || now - start >= connectedCap) {
+      log('Connected wait timed out');
+      break;
+    }
+    await waitForSyncSignal(Math.min(250, capEnd - now, connectedCap - (now - start)));
+  }
+
+  const connectedAt = syncState.connectedAt || Date.now();
+  for (;;) {
+    const now = Date.now();
+    const sinceConnected = now - connectedAt;
+    const sinceActivity = now - syncState.lastActivityAt;
+    const needsPreviewGrace = !short && !syncState.offlinePreviewSeen &&
+      sinceConnected < OFFLINE_PREVIEW_GRACE_MS;
+    const needsWarmup = !short && sinceConnected < MIN_SYNC_SETTLE_MS;
+    if (!syncState.offlinePending && !needsPreviewGrace && !needsWarmup &&
+        sinceConnected >= SYNC_QUIET_MS && sinceActivity >= SYNC_QUIET_MS) {
+      break;
+    }
+    if (now >= capEnd) {
+      log('Proceeding after sync wait timeout');
+      break;
+    }
+    await waitForSyncSignal(Math.min(250, capEnd - now));
+  }
+  log(short ? 'Short sync quiet check complete' : 'Sync barrier complete');
+}
+
+function startCollectionAfterSync() {
+  waitForBackgroundSync()
+    .then(() => { if (!fatal && client) return collectGroupsAndMembers(); })
+    .catch((err) => showError('Sync wait failed: ' + describeError(err), false));
+}
+
+// --- QR rendering ---
+
+function renderQr(code, timeout) {
+  let qr;
+  try {
+    qr = __WA.qrEncode(code, { ecc: 'M' });
+  } catch (err) {
+    if (err instanceof __WA.QrCapacityError || err?.name === 'QrCapacityError') {
+      qr = __WA.qrEncode(code, { ecc: 'L' });
+    } else {
+      throw err;
+    }
+  }
+  const svg = __WA.qrToSvg(qr, { margin: 4, title: 'WhatsApp pairing QR code' });
+  qrImg.src = 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+  qrPanel.hidden = false;
+
+  let remaining = Math.max(0, Number(timeout) || 20);
+  qrCountdown.textContent = `Scan within ${remaining} s`;
+  if (qrTimer) clearInterval(qrTimer);
+  qrTimer = setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      clearInterval(qrTimer);
+      qrTimer = null;
+      qrCountdown.textContent = 'QR expired — waiting for a new code…';
+    } else {
+      qrCountdown.textContent = `Scan within ${remaining} s`;
+    }
+  }, 1000);
+}
+
+const SYNC_QUIET_EVENTS = new Set([
+  'dirty_state', 'history_sync', 'app_state_sync_failed',
+  'offline_sync_preview', 'offline_sync_completed', 'offline_sync_interrupted',
+  'contact_update', 'contact_removed', 'contact_number_changed',
+]);
+const FATAL_EVENT_MESSAGES = {
+  logged_out: 'Logged out by the server — reload to pair again.',
+  pair_error: 'Pairing failed — reload to try again.',
+  connect_failure: 'Connection failed — check your network and reload.',
+  pairing_qr_codes_exhausted: 'Pairing QR codes exhausted — reload to try again.',
+};
+
+function noteSyncActivity() {
+  syncState.lastActivityAt = Date.now();
+  wakeSyncWaiters();
+}
+
+// Wire-batch callbacks required by the bridge for high-volume events.
+// Message and history-sync payloads cross as protobuf wire bytes only.
+function onMessageBatch(batch) {
+  // Decode every batch synchronously, exactly once, in arrival order: the
+  // decoder keeps a cross-batch string/JID table. Only envelope metadata is
+  // used here; message payload bytes are ignored.
+  const view = __WA.decodeMessageWireBatch(batch);
+  for (const info of view.infos || []) {
+    const name = info?.pushName;
+    const key = contactKey(info?.sender);
+    if (key && name) selfGivenNames.set(key, String(name));
+  }
+  noteSyncActivity();
+}
+
+function onHistorySyncBatch(batch) {
+  if (batch?.remainderData) {
+    try {
+      const data = __WA.decodeProto('HistorySync', batch.remainderData) || {};
+      for (const entry of data.pushnames || []) {
+        const name = pick(entry, 'pushname', 'push_name');
+        const key = contactKey(pick(entry, 'id', 'jid'));
+        if (key && name) {
+          for (const alias of keysFor(key)) selfGivenNames.set(alias, String(name));
+        }
+      }
+      for (const c of data.inlineContacts || []) {
+        const pnJid = pick(c, 'pnJid', 'pn_jid');
+        const lidJid = pick(c, 'lidJid', 'lid_jid');
+        rememberIdentity(pnJid, lidJid);
+        storeName(savedNames, [pnJid, lidJid],
+          pick(c, 'fullName', 'full_name') || pick(c, 'firstName', 'first_name'));
+      }
+    } catch (err) {
+      console.warn('[wa-groups-csv] history sync decode failed:', describeError(err));
+    }
+  }
+  noteSyncActivity();
+  return 0;
+}
+
+function onEvent(event) {
+  if (!event || !event.type) return;
+  const t = event.type;
+  if (t === 'qr') {
+    renderQr(event.data.code, event.data.timeout);
+    return;
+  }
+  if (t === 'pair_success') {
+    log('event pair_success');
+    clearInterval(qrTimer);
+    qrTimer = null;
+    qrPanel.hidden = true;
+    setStatus('Paired — waiting for account sync…');
+    startCollectionAfterSync();
+    return;
+  }
+  if (t === 'connected') {
+    log('event connected');
+    syncState.connected = true;
+    syncState.connectedAt = Date.now();
+    syncState.lastActivityAt = syncState.connectedAt;
+    if (!manualLogout && !loggingOut && !fatal) logoutBtn.disabled = false;
+    wakeSyncWaiters();
+    return;
+  }
+  if (t === 'disconnected') {
+    log('event disconnected');
+    syncState.connected = false;
+    syncState.offlinePending = false;
+    syncState.lastActivityAt = Date.now();
+    logoutBtn.disabled = true;
+    notifyLogoutWaiters('disconnected');
+    wakeSyncWaiters();
+    return;
+  }
+  if (t === 'logged_out') {
+    if (loggingOut) {
+      log('event logged_out (self-initiated)');
+      notifyLogoutWaiters('logged_out');
+      return;
+    }
+  }
+  if (t === 'offline_sync_preview') {
+    log('event offline_sync_preview');
+    syncState.offlinePreviewSeen = true;
+    syncState.offlinePending = true;
+    syncState.lastActivityAt = Date.now();
+    wakeSyncWaiters();
+    return;
+  }
+  if (t === 'offline_sync_completed' || t === 'offline_sync_interrupted') {
+    log('event ' + t);
+    syncState.offlinePending = false;
+    syncState.lastActivityAt = Date.now();
+    wakeSyncWaiters();
+    return;
+  }
+  if (t === 'contact_update') {
+    const data = event.data || {};
+    const action = data.action || {};
+    const jids = [data.jid, pick(action, 'pnJid', 'pn_jid'), pick(action, 'lidJid', 'lid_jid')];
+    rememberIdentity(...jids);
+    if (action.fullName !== undefined || action.firstName !== undefined ||
+        action.full_name !== undefined || action.first_name !== undefined) {
+      const name = pick(action, 'fullName', 'full_name') ||
+        pick(action, 'firstName', 'first_name') || '';
+      for (const key of keysFor(...jids)) {
+        if (name) savedNames.set(key, String(name));
+        else savedNames.delete(key);
+      }
+    }
+  }
+  if (t === 'contact_removed') {
+    for (const key of keysFor(event.data?.jid)) savedNames.delete(key);
+  }
+  if (t === 'contact_number_changed') {
+    const oldKeys = keysFor(pick(event.data, 'old_jid', 'oldJid'), pick(event.data, 'old_lid', 'oldLid'));
+    const newKeys = keysFor(pick(event.data, 'new_jid', 'newJid'), pick(event.data, 'new_lid', 'newLid'));
+    for (const map of [selfGivenNames, savedNames]) {
+      for (const oldKey of oldKeys) {
+        const value = map.get(oldKey);
+        if (!value) continue;
+        for (const newKey of newKeys) if (!map.has(newKey)) map.set(newKey, value);
+      }
+    }
+  }
+  if (SYNC_QUIET_EVENTS.has(t)) {
+    log('event ' + t);
+    syncState.lastActivityAt = Date.now();
+    wakeSyncWaiters();
+    return;
+  }
+  if (Object.prototype.hasOwnProperty.call(FATAL_EVENT_MESSAGES, t)) {
+    log('event ' + t);
+    fatal = true;
+    showError(FATAL_EVENT_MESSAGES[t], false);
+    logoutBtn.disabled = true;
+  }
+}
+
+// --- CSV serialization ---
+
+function csvCell(value) {
+  let s = value === undefined || value === null ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  if (/[",\r\n]/.test(s)) s = '"' + s.replaceAll('"', '""') + '"';
+  return s;
+}
+function toCsv(rows) {
+  const lines = [CSV_HEADER.join(',')];
+  for (const row of rows) lines.push(row.map(csvCell).join(','));
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+function makeFilename() {
+  const d = new Date();
+  const stamp = [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, '0'),
+    String(d.getDate()).padStart(2, '0'),
+  ].join('-');
+  return `whatsapp-groups-members-${stamp}.csv`;
+}
+
+function isSandboxedIframe() {
+  if (window.self === window.top) return false;
+  try {
+    void window.top.origin;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function deliverCsv(csv, filename, groupCount, memberCount) {
+  currentCsv = csv;
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+  let autoAttempted = false;
+  try {
+    if (typeof Blob !== 'function' || typeof URL?.createObjectURL !== 'function' ||
+        !('download' in document.createElement('a'))) {
+      throw new Error('Download API unavailable');
+    }
+    if (navigator.userActivation?.hasBeenActive === false) {
+      throw new Error('No user activation');
+    }
+    if (isSandboxedIframe()) {
+      throw new Error('Sandboxed iframe');
+    }
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    autoAttempted = true;
+  } catch (err) {
+    console.warn('[wa-groups-csv] auto-download blocked:', err?.message || err);
+  }
+
+  downloadLink.href = url;
+  downloadLink.download = filename;
+  downloadLink.textContent = `Download CSV (${groupCount} groups, ${memberCount} members)`;
+  const fallbackNote = downloadPanel.querySelector('p');
+  fallbackNote.textContent = autoAttempted
+    ? 'If the file did not download automatically, click here.'
+    : 'Automatic download was blocked — click here to save the CSV.';
+  csvPreview.textContent = csv.length > 200000
+    ? csv.slice(0, 200000) + '\n… (preview truncated)'
+    : csv;
+  downloadPanel.hidden = false;
+}
+
+// --- Group & member collection (the only account queries) ---
+
+async function participantPhone(p) {
+  let digits = phoneDigits(p.phoneNumber) || phoneDigits(p.jid);
+  if (!digits) {
+    const lid = (contactKey(p.jid) || '').startsWith('lid:')
+      ? contactKey(p.jid)
+      : (contactKey(p.lid) || '').startsWith('lid:') ? contactKey(p.lid) : '';
+    if (lid) {
+      digits = lidToPhone.get(lid) || '';
+      if (!digits && client) {
+        try {
+          const pnJid = await client.pnForLid(lid.slice(4) + '@lid');
+          digits = phoneDigits(pnJid);
+          if (digits) learnLidPn(lid, digits);
+        } catch (err) {
+          console.warn('[wa-groups-csv] pnForLid failed:', describeError(err));
+        }
+      }
+    }
+  }
+  return digits;
+}
+
+function updateProgress(done, total, rows, failedGroups) {
+  progressEl.textContent = `${done} / ${total} groups`;
+  rowcountEl.textContent = `${rows} rows${failedGroups ? `, ${failedGroups} group errors` : ''}`;
+  setStatus('Fetching group members…', `${done} / ${total} groups · ${rows} rows`);
+}
+
+async function collectGroupsAndMembers() {
+  if (!client || collecting || fatal || manualLogout) return;
+  collecting = true;
+  hideError();
+  downloadPanel.hidden = true;
+  progressPanel.hidden = false;
+
+  let consecutive429 = 0;
+  let lastQueryEnd = 0;
+
+  // Every distinct server query goes through runPaced: 1 s gap, 5 s retry on 429,
+  // abort on the 3rd consecutive 429. Immediate retries do not add another gap.
+  async function runPaced(label, fn) {
+    for (;;) {
+      const gap = QUERY_GAP_MS - (Date.now() - lastQueryEnd);
+      if (gap > 0) await sleep(gap);
+      let result, failure = null;
+      try {
+        result = await fn();
+      } catch (err) {
+        failure = err;
+      }
+      lastQueryEnd = Date.now();
+      if (!failure) {
+        consecutive429 = 0;
+        return result;
+      }
+      if (is429(failure)) {
+        consecutive429 += 1;
+        console.warn('[wa-groups-csv] 429 rate-overlimit', {
+          errorType: failure.errorType,
+          backoffSeconds: failure.backoffSeconds,
+          query: label,
+        });
+        if (consecutive429 >= MAX_CONSECUTIVE_429) throw failure;
+        setStatus(`Rate limited (${consecutive429}/${MAX_CONSECUTIVE_429}) — waiting 5 s…`, label);
+        await sleep(RATE_LIMIT_WAIT_MS);
+        continue;
+      }
+      throw failure;
+    }
+  }
+
+  try {
+    setStatus('Fetching group list…', 'One server query');
+    const overview = await runPaced('groupFetchAllParticipating',
+      () => client.groupFetchAllParticipating());
+    const jids = Object.keys(overview || {});
+    const rows = [];
+    let failedGroups = 0;
+    setStatus('Fetching group members…', `0 / ${jids.length} groups`);
+    progressEl.textContent = `0 / ${jids.length} groups`;
+    rowcountEl.textContent = '0 rows';
+
+    for (let i = 0; i < jids.length; i++) {
+      const jid = jids[i];
+      const overviewSubject = overview[jid]?.subject;
+      const label = `getGroupMetadata ${i + 1}/${jids.length}`;
+      try {
+        const meta = await runPaced(label, () => client.getGroupMetadata(jid));
+        const subject = meta && meta.subject !== undefined ? meta.subject : overviewSubject;
+        const participants = meta && Array.isArray(meta.participants) ? meta.participants : [];
+        const group = subject || overviewSubject || jid;
+        for (const p of participants) {
+          const phone = await participantPhone(p);
+          const keys = keysFor(phone, p.phoneNumber, p.jid, p.lid);
+          rows.push([
+            group, phone,
+            lookupName(selfGivenNames, keys),
+            lookupName(savedNames, keys),
+          ]);
+        }
+        updateProgress(i + 1, jids.length, rows.length, failedGroups);
+      } catch (err) {
+        if (is429(err)) throw err;
+        failedGroups += 1;
+        console.warn('[wa-groups-csv] group metadata failed', {
+          kind: err?.kind, serverCode: err?.serverCode, serverText: err?.serverText,
+        });
+        rows.push([overviewSubject || jid, '', '', '']);
+        updateProgress(i + 1, jids.length, rows.length, failedGroups);
+      }
+    }
+
+    const csv = toCsv(rows);
+    const memberCount = rows.reduce((n, r) => n + (r[1] !== '' ? 1 : 0), 0);
+    const filename = makeFilename();
+    deliverCsv(csv, filename, jids.length, memberCount);
+    await finishAndLogout();
+  } catch (err) {
+    if (manualLogout) return;
+    if (is429(err)) {
+      showError('Stopped after 3 consecutive 429 rate-limit responses', true);
+    } else {
+      showError('Failed to collect groups & members: ' + describeError(err), true);
+    }
+  } finally {
+    collecting = false;
+  }
+}
+
+async function finishAndLogout() {
+  setStatus('Done — generated CSV', 'Unlinking companion device…');
+  loggingOut = true;
+  logoutBtn.disabled = true;
+  const toFree = client;
+  try {
+    await toFree.logout();
+  } catch (err) {
+    console.warn('[wa-groups-csv] logout failed:', describeError(err));
+  }
+  await waitForLogoutSignal(1500);
+  try {
+    toFree.free();
+  } catch (err) {
+    console.warn('[wa-groups-csv] client.free failed:', describeError(err));
+  }
+  client = null;
+  loggingOut = false;
+  setStatus('Done — companion device unlinked',
+    'Your CSV is ready above. Reload the page to pair again.');
+}
+
+retryBtn.addEventListener('click', () => {
+  if (!client || collecting || fatal || manualLogout) return;
+  hideError();
+  waitForShortSyncQuiet()
+    .then(() => { if (!fatal && client) return collectGroupsAndMembers(); })
+    .catch((err) => showError('Retry failed: ' + describeError(err), true));
+});
+
+copyBtn.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(currentCsv);
+    copyStatus.textContent = 'Copied';
+  } catch (err) {
+    copyStatus.textContent = 'Copy failed — use the download button instead';
+  }
+});
+
+logoutBtn.addEventListener('click', async () => {
+  if (!client) return;
+  manualLogout = true;
+  loggingOut = true;
+  logoutBtn.disabled = true;
+  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
+  const toFree = client;
+  client = null;
+  try { await toFree.logout(); } catch {}
+  await waitForLogoutSignal(1500);
+  try { toFree.free(); } catch {}
+  loggingOut = false;
+  hideError();
+  setStatus('Logged out — companion device unlinked', 'Reload the page to pair again.');
+});
+
+pairBtn.addEventListener('click', () => {
+  pairBtn.hidden = true;
+  startPairing();
+});
+
+async function startPairing() {
+  setStatus('Loading engine…', 'Inflating and initializing the WASM bridge');
+  try {
+    const wasmBytes = await inflateWasm(WASM_B64);
+    __WA.initSync({ module: wasmBytes });
+    __WA.initWasmEngine();
+  } catch (err) {
+    showError('Failed to initialize the WASM engine: ' + describeError(err), false);
+    pairBtn.hidden = false;
+    return;
+  }
+
+  setStatus('Connecting…', 'Scan the QR code with WhatsApp mobile');
+  try {
+    client = await __WA.createWhatsAppClient(
+      createTransport(),
+      httpClient,
+      { onEvent, onMessageBatch, onHistorySyncBatch },
+    );
+  } catch (err) {
+    showError('Failed to create WhatsApp client: ' + describeError(err), false);
+    pairBtn.hidden = false;
+    return;
+  }
+  await client.setDeviceProps({ os: 'Members Extractor', platformType: 'CHROME' });
+  client.run();
+}
+})();
+</script>
+</body>
+</html>
