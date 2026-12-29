@@ -3,10 +3,15 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "build": "bun run build.ts"
+    "build": "bun run build.ts",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@forgesworn/qr": "0.3.22",
     "@oxidezap/whatsapp-rust-bridge": "0.28.3"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^5"
   }
 }

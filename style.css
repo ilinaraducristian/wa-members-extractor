@@ -1,0 +1,90 @@
+  :root {
+    color-scheme: light;
+    --bg: #f5f6f8;
+    --card-bg: #fff;
+    --card-border: #dcdfe3;
+    --text: #1c1e21;
+    --muted: #57606a;
+    --accent: #008069;
+    --accent-hover: #006d58;
+    --secondary: #57606a;
+    --secondary-hover: #3f464e;
+    --error-bg: #fff2f2;
+    --error-border: #e6b0b0;
+    --pre-bg: #f0f2f4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #14171a;
+      --card-bg: #20252a;
+      --card-border: #323940;
+      --text: #e6e8ea;
+      --muted: #9aa4ad;
+      --accent-hover: #00a087;
+      --error-bg: #3a1f1f;
+      --error-border: #7a3434;
+      --pre-bg: #14171a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 16px;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  main { max-width: 680px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--text); }
+  .note { margin: 0 0 18px; color: var(--muted); font-size: 0.9rem; }
+  .card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+    color: var(--text);
+  }
+  .status { font-weight: 600; font-size: 1.05rem; color: var(--text); }
+  .detail { margin-top: 4px; color: var(--muted); font-size: 0.9rem; }
+  #pair-btn { margin-top: 12px; }
+  .qr-panel { margin-top: 16px; text-align: center; }
+  #qr-img { display: block; margin: 0 auto 8px; width: 240px; height: 240px; background: #fff; border: 1px solid var(--card-border); border-radius: 8px; }
+  #progress-panel { margin-top: 14px; }
+  .progress { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--text); }
+  .error { background: var(--error-bg); border-color: var(--error-border); color: var(--text); }
+  #error-text { margin-bottom: 10px; color: var(--text); }
+  #error-text:empty { display: none; }
+  .button, button {
+    display: inline-block;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: none;
+    background: var(--accent);
+    color: #fff;
+    border: 0;
+    border-radius: 8px;
+    padding: 9px 16px;
+    cursor: pointer;
+  }
+  button:hover, .button:hover { background: var(--accent-hover); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .download p { margin: 0 0 12px; color: var(--muted); }
+  details { margin-top: 16px; font-size: 0.9rem; color: var(--text); }
+  summary { cursor: pointer; color: var(--muted); }
+  pre {
+    max-height: 220px;
+    overflow: auto;
+    padding: 10px;
+    margin: 10px 0 0;
+    border-radius: 6px;
+    background: var(--pre-bg);
+    color: var(--text);
+    font-size: 0.78rem;
+    white-space: pre;
+  }
+  #copy-btn { padding: 5px 10px; font-size: 0.85rem; margin-top: 8px; }
+  #logout-btn { margin-top: 4px; background: var(--secondary); color: #fff; }
+  #logout-btn:hover { background: var(--secondary-hover); }
+  [hidden] { display: none !important; }
